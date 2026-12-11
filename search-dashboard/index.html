@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>셀로라바이 Qoo10 검색어 유입 대시보드</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<style>
+  :root {
+    --color-fg: #1f1e1c; --color-fg-muted: #6e6b66; --color-bg: #ffffff; --color-panel: #f6f5f2; --color-border-line: #e4e1db;
+    --color-ok: #2e7d32; --color-warn: #b26a00; --color-bad: #c62828;
+    --font-anthropic-sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Hiragino Sans", "Segoe UI", sans-serif;
+    --font-anthropic-serif: Georgia, "Noto Serif KR", serif;
+    --cds-font-size-caption: 12px; --cds-font-size-body: 14px; --cds-font-size-heading: 17px; --cds-font-size-title: 26px; --cds-font-weight-medium: 600;
+    --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 12px; --cds-gap-lg: 16px; --cds-gap-xl: 28px;
+    --cds-pad-md: 12px; --cds-pad-lg: 16px; --cds-radius: 8px;
+    --cds-chart-muted: #9aa0a6; --cds-chart-grid: #eeece8; --cds-chart-axis: #cfccc6; --cds-chart-reference: #9a978f;
+    --cds-text-secondary: #6e6b66; --cds-surface-popover: #ffffff; --cds-border: #dedad3; --cds-shadow-popover: 0 6px 18px rgba(0,0,0,.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --color-fg: #ecebe8; --color-fg-muted: #a8a49d; --color-bg: #1b1a18; --color-panel: #24231f; --color-border-line: #3a3833;
+      --cds-chart-grid: #2e2d29; --cds-chart-axis: #4a4842; --cds-text-secondary: #a8a49d; --cds-surface-popover: #2a2925; --cds-border: #45433d; }
+  }
+  body { margin: 0; background: var(--color-bg); }
+  .page { max-width: 1100px; margin: 0 auto; padding: 28px 20px 60px; }
+  .dash-skeleton { color: transparent !important; background: var(--color-panel); border-radius: 4px; }
+</style>
+<script>
+window.dash = (function () {
+  const files = { kw: 'data/keyword_pv.json', events: 'data/events.json', dict: 'data/dict.json', manual: 'data/days.json' };
+  const src = {}, calcs = {}, draws = {}, onDatas = [];
+  let ready = false, failed = false;
+  const colors = ['#2f6fd0', '#e0762b', '#3f9a52', '#c2456b', '#8560c4', '#1a9ca3', '#ad8a2c', '#6d737c'];
+  function data(id) {
+    if (failed) return { status: 'error', data: [] };
+    if (calcs[id]) {
+      if (!ready) return { status: 'loading', data: null };
+      const c = calcs[id];
+      if (!('v' in c)) c.v = c.fn(...c.inputs.map((i) => data(i).data));
+      return { status: 'ok', data: c.v };
+    }
+    if (!ready) return { status: 'loading', data: [] };
+    return id in src ? { status: 'ok', data: src[id] } : { status: 'missing', data: [] };
+  }
+  function run(name) { const fn = draws[name]; if (fn) document.querySelectorAll('[data-draw="' + name + '"]').forEach((el) => fn(el)); }
+  function runAll() { onDatas.forEach((f) => f()); Object.keys(draws).forEach(run); }
+  function draw(name, fn) { if (fn) { draws[name] = fn; if (ready || failed) run(name); } else run(name); }
+  Promise.all(Object.entries(files).map(([id, url]) => fetch(url, { cache: 'no-cache' }).then((r) => r.json()).then((j) => { src[id] = Array.isArray(j) ? j : (j.rows || []); })))
+    .then(() => { ready = true; }).catch(() => { failed = true; })
+    .then(() => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', runAll) : runAll());
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(runAll, 150); });
+  return { data, draw, calc: (id, spec) => { calcs[id] = spec; }, onData: (f) => { onDatas.push(f); f(); }, colors };
+})();
+</script>
+</head>
+<body>
+<div class="page">
+<style>
+  .kw { display: flex; flex-direction: column; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+  .kw-head { display: flex; flex-direction: column; gap: var(--cds-gap-sm); }
+  .kw-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+  .kw-lede { margin: 0; font-size: var(--cds-font-size-body); color: var(--color-fg); line-height: 1.6; }
+  .kw-lede b { font-weight: var(--cds-font-weight-medium); }
+  .kw-period { margin: 0; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .kw-controls { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); align-items: center; }
+  .kw-seg { display: inline-flex; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); overflow: hidden; }
+  .kw-segbtn { font: inherit; font-size: var(--cds-font-size-caption); padding: 6px 12px; background: transparent; color: var(--color-fg-muted); border: 0; border-right: 1px solid var(--color-border-line); cursor: pointer; }
+  .kw-segbtn:last-child { border-right: 0; }
+  .kw-segbtn.is-on { background: var(--color-panel); color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+  .kw-date { display: inline-flex; align-items: center; gap: var(--cds-gap-xs); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .kw-date input { font: inherit; color: var(--color-fg); background: var(--color-bg); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 4px 8px; }
+  .kw-chips { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); }
+  .kw-chip { font: inherit; font-size: var(--cds-font-size-caption); display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--color-border-line); background: transparent; color: var(--color-fg-muted); cursor: pointer; }
+  .kw-chip.is-on { color: var(--color-fg); background: var(--color-panel); }
+  .kw-chip:not(.is-on) .kw-dot { opacity: 0.3; }
+  .kw-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--cds-chart-muted); }
+  .kw-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
+  .kw-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md) var(--cds-pad-lg); display: flex; flex-direction: column; gap: 4px; }
+  .kw-card.is-off { opacity: 0.45; }
+  .kw-card-label { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); display: flex; align-items: center; gap: 6px; }
+  .kw-card-value { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; min-height: 1.2em; }
+  .kw-card-sub { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .kw-sec { display: flex; flex-direction: column; gap: var(--cds-gap-sm); }
+  .kw-sec h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; }
+  .kw-note { margin: 0; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .kw-chart { position: relative; min-height: 300px; width: 100%; }
+  .kw-chart svg { display: block; }
+  .kw-chart .kw-axis text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-family: var(--font-anthropic-sans); }
+  .kw-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 8px 10px; font-size: var(--cds-font-size-caption); min-width: 150px; z-index: 2; }
+  .kw-tip-head { color: var(--cds-text-secondary); margin-bottom: 4px; }
+  .kw-tip-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+  .kw-tip-row span:last-child { font-variant-numeric: tabular-nums; }
+  .kw-empty { color: var(--color-fg-muted); font-size: var(--cds-font-size-body); margin: 0; padding: var(--cds-pad-lg) 0; }
+  .kw-tablewrap { overflow-x: auto; }
+  .kw-table { width: 100%; border-collapse: collapse; font-size: var(--cds-font-size-body); }
+  .kw-table th, .kw-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-border-line); }
+  .kw-table th { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); }
+  .kw-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .kw-table td.kw-g { white-space: nowrap; color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+  .kw-orig { display: block; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .kw-evswatch { width: 12px; height: 9px; border-radius: 2px; display: inline-block; background: var(--cds-chart-muted); opacity: 0.5; }
+  .kw-evchip:not(.is-on) .kw-evswatch { opacity: 0.15; }
+  .kw-band { fill: var(--cds-chart-muted); }
+  .kw-chart .kw-band-label { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); font-family: var(--font-anthropic-sans); }
+  .kw-events { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px var(--cds-gap-lg); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .kw-events b { color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+  .kw-tip-ev { color: var(--cds-text-secondary); margin-top: 4px; }
+  .kw-add { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); }
+  .kw-add-row { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); align-items: center; }
+  .kw-add textarea { font: inherit; font-size: var(--cds-font-size-caption); width: 100%; box-sizing: border-box; min-height: 120px; color: var(--color-fg); background: var(--color-bg); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 8px; resize: vertical; }
+  .kw-btn { font: inherit; font-size: var(--cds-font-size-caption); padding: 6px 14px; border-radius: var(--cds-radius); border: 1px solid var(--color-border-line); background: var(--color-fg); color: var(--color-bg); cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+  .kw-btn:disabled { opacity: 0.5; cursor: default; }
+  .kw-msg { margin: 0; font-size: var(--cds-font-size-caption); }
+  .kw-msg.ok { color: var(--color-ok); }
+  .kw-msg.bad { color: var(--color-bad); }
+  .kw-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+  .kw-fold > summary::-webkit-details-marker { display: none; }
+  .kw-fold > summary::before { content: '▸'; color: var(--color-fg-muted); transition: transform 0.15s; }
+  .kw-fold[open] > summary::before { transform: rotate(90deg); }
+  .kw-fold > summary h2 { display: inline; }
+  .kw-details { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .kw-details summary { cursor: pointer; color: var(--color-fg); }
+  .kw-details ul { margin: var(--cds-gap-sm) 0 0; padding-left: 1.2em; line-height: 1.7; }
+</style>
+
+<div class="kw">
+  <header class="kw-head" id="top">
+    <h1 class="kw-title">셀로라바이 Qoo10 검색어 유입 추이</h1>
+    <p class="kw-lede" data-source="daily">선택한 기간에 가장 많이 들어온 검색어 그룹은 <b data-draw="lead" class="dash-skeleton">—</b>(<b data-draw="leadpv" class="dash-skeleton">—</b>회)이고, 브랜드명 검색으로는 <b data-draw="brandpv" class="dash-skeleton">—</b>회 들어왔어요.</p>
+    <p class="kw-period" data-draw="period">—</p>
+  </header>
+
+  <div class="kw-controls" id="controls">
+    <div class="kw-seg" role="group" aria-label="집계 단위">
+      <button type="button" class="kw-segbtn is-on" data-gran="day" aria-pressed="true">일간</button>
+      <button type="button" class="kw-segbtn" data-gran="week" aria-pressed="false">주간</button>
+      <button type="button" class="kw-segbtn" data-gran="month" aria-pressed="false">월간</button>
+    </div>
+    <label class="kw-date">시작 <input type="date" id="kw-start" min="2026-09-01" value="2026-09-01"></label>
+    <label class="kw-date">종료 <input type="date" id="kw-end" min="2026-09-01" value="2026-12-09"></label>
+    <div class="kw-seg" role="group" aria-label="빠른 기간 선택">
+      <button type="button" class="kw-segbtn is-on" data-range="14">최근 14일</button>
+      <button type="button" class="kw-segbtn" data-range="30">최근 30일</button>
+      <button type="button" class="kw-segbtn" data-range="all">전체</button>
+    </div>
+  </div>
+
+  <div class="kw-chips" id="groups" role="group" aria-label="그래프에 표시할 검색어 그룹">
+    <button type="button" class="kw-chip is-on" data-g="brand" aria-pressed="true"><span class="kw-dot"></span><span class="kw-chip-label">브랜드명</span></button>
+    <button type="button" class="kw-chip is-on" data-g="ecmC" aria-pressed="true"><span class="kw-dot"></span><span class="kw-chip-label">리투젤 ECM 크림</span></button>
+    <button type="button" class="kw-chip" data-g="ecmS" aria-pressed="false"><span class="kw-dot"></span><span class="kw-chip-label">리투젤 ECM 세럼</span></button>
+    <button type="button" class="kw-chip" data-g="penta" aria-pressed="false"><span class="kw-dot"></span><span class="kw-chip-label">펜타샷</span></button>
+    <button type="button" class="kw-chip" data-g="bubble" aria-pressed="false"><span class="kw-dot"></span><span class="kw-chip-label">버블 연어 부스터</span></button>
+    <button type="button" class="kw-chip" data-g="pore" aria-pressed="false"><span class="kw-dot"></span><span class="kw-chip-label">모공 타이트닝 세럼</span></button>
+    <button type="button" class="kw-chip" data-g="4gf" aria-pressed="false"><span class="kw-dot"></span><span class="kw-chip-label">4GF 더마 세럼</span></button>
+    <button type="button" class="kw-chip" data-g="clean" aria-pressed="false"><span class="kw-dot"></span><span class="kw-chip-label">오일투폼 클렌징</span></button>
+    <button type="button" class="kw-chip" data-g="gen" aria-pressed="false"><span class="kw-dot"></span><span class="kw-chip-label">일반 검색어 (참고)</span></button>
+    <button type="button" class="kw-chip kw-evchip is-on" id="kw-evtoggle" aria-pressed="true"><span class="kw-evswatch"></span><span>행사 기간 표시</span></button>
+  </div>
+
+  <div class="kw-cards" id="totals">
+    <div class="kw-card" data-g="brand"><div class="kw-card-label"><span class="kw-dot"></span>브랜드명</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="brand" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="brand">—</span></div></div>
+    <div class="kw-card" data-g="ecmC"><div class="kw-card-label"><span class="kw-dot"></span>ECM 크림</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="ecmC" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="ecmC">—</span></div></div>
+    <div class="kw-card" data-g="ecmS"><div class="kw-card-label"><span class="kw-dot"></span>ECM 세럼</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="ecmS" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="ecmS">—</span></div></div>
+    <div class="kw-card" data-g="penta"><div class="kw-card-label"><span class="kw-dot"></span>펜타샷</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="penta" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="penta">—</span></div></div>
+    <div class="kw-card" data-g="bubble"><div class="kw-card-label"><span class="kw-dot"></span>버블 연어 부스터</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="bubble" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="bubble">—</span></div></div>
+    <div class="kw-card" data-g="pore"><div class="kw-card-label"><span class="kw-dot"></span>모공 타이트닝</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="pore" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="pore">—</span></div></div>
+    <div class="kw-card" data-g="4gf"><div class="kw-card-label"><span class="kw-dot"></span>4GF 더마 세럼</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="4gf" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="4gf">—</span></div></div>
+    <div class="kw-card" data-g="clean"><div class="kw-card-label"><span class="kw-dot"></span>클렌징</div><div class="kw-card-value dash-skeleton" data-draw="tot" data-g="clean" data-source="daily" data-field="pv">—</div><div class="kw-card-sub">브랜드·제품 합계 중 <span data-draw="share" data-g="clean">—</span></div></div>
+  </div>
+
+  <section class="kw-sec" id="trend">
+    <h2>그룹별 검색어 유입 추이</h2>
+    <p class="kw-note">위 그룹 버튼으로 선을 켜고 끌 수 있어요. 회색 띠는 Qoo10 행사 기간이에요. 주간은 월요일 시작 주, 월간은 달력 월 기준이며, 기간 양 끝의 주·월은 선택한 날짜만 합산해요.</p>
+    <div class="kw-chart dash-skeleton" data-draw="chart" data-source="daily events" id="trend-chart"></div>
+    <ul class="kw-events" data-draw="events" data-source="events" id="event-list"></ul>
+  </section>
+
+  <details class="kw-sec kw-fold" id="keywords">
+    <summary><h2>검색어별 유입 (선택 기간)</h2></summary>
+    <p class="kw-note">켜 둔 그룹만 보여요. 기간 전체 합계가 20회 미만인 검색어는 그룹별 ‘기타’로 묶었어요.</p>
+    <div class="kw-tablewrap">
+      <table class="kw-table" data-source="daily" id="keyword-table">
+        <thead><tr><th>그룹</th><th>검색어 (원문)</th><th class="num">유입 수</th><th class="num">그룹 내 비중</th></tr></thead>
+        <tbody data-draw="rows"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <details class="kw-details" id="notes">
+    <summary>분류 기준과 숫자 읽는 법</summary>
+    <ul>
+      <li>숫자는 QSM ‘상품페이지 유입 및 구매전환 → 검색어 순위’의 유입 수예요. 광고·일반 유입을 합친 상품페이지 조회 수(pv)라서, 같은 사람이 여러 번 들어오면 여러 번 세요.</li>
+      <li>9/1~12/9는 하루씩 조회해 그날 상위 검색어(최대 100개)를 모은 파일이고, 그 뒤 날짜는 data/days.json에 하루씩 추가한 값이에요. 같은 날짜가 둘 다 있으면 추가한 값을 써요.</li>
+      <li>추가한 날짜도 같은 규칙으로 자동 분류해요. 번역 사전에 없는 새 검색어는 일본어 그대로 보여요.</li>
+      <li>검색어는 한국어로 옮기고, 원래 일본어 검색어를 아래에 작게 적었어요.</li>
+      <li>브랜드명: 셀로라바이(セロラバイ), 셀로라바이 공식(セロラバイ公式), celoraby, celora와 그 표기 변형(セルロバイ 등).</li>
+      <li>브랜드명과 제품명이 같이 있으면 제품으로 판정해요. 예: 셀로라바이 펜타샷 → 펜타샷.</li>
+      <li>비슷한 상품명은 하나로 묶었어요. 예: 리투젤, ECM, ECM-5, ECM 크림, 리투겔(오타) → 리투젤 ECM 크림 / 버블 세럼, 연어 PDRN → 버블 연어 부스터. ECM 중 세럼(セラム)이 들어간 검색어는 리투젤 ECM 세럼으로 따로 봐요.</li>
+      <li>브랜드명 + 미용기기(美顔器)는 펜타샷, 브랜드명 + 모공(毛穴·ポア)은 모공 타이트닝 세럼, 브랜드명 + 클렌징·메이크업 리무버·세안은 클렌징으로 넣었어요.</li>
+      <li>행사 기간: 메가와리 3회 8/28~9/9, 메가포 10/1~10/9, 메가와리 4회 11/20~12/2(그중 블랙프라이데이 11/27~28). 공개된 보도·공지 기준이에요.</li>
+      <li>일반 검색어(참고)는 브랜드·제품명이 없는 검색어(팔자주름 ほうれい線, 주름 シワ, 복주머니 福袋 등)의 합계예요.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+(function () {
+  const GROUPS = ['brand', 'ecmC', 'ecmS', 'penta', 'bubble', 'pore', '4gf', 'clean', 'gen'];
+  const DAY = 86400000;
+  const st = {
+    start: '2026-11-27', end: null, gran: 'day', events: true, max: '2026-12-10', rangeDays: 14,
+    active: new Set(['brand', 'ecmC'])
+  };
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const parse = (s) => new Date(s + 'T00:00:00Z');
+  function periodKey(s, gran) {
+    if (gran === 'day') return s;
+    if (gran === 'week') { const d = parse(s); const wd = (d.getUTCDay() + 6) % 7; return iso(new Date(+d - wd * DAY)); }
+    return s.slice(0, 7) + '-01';
+  }
+  const endDate = () => st.end || st.max;
+  function periods() {
+    const out = []; const seen = new Set();
+    for (let t = +parse(st.start); t <= +parse(endDate()); t += DAY) {
+      const k = periodKey(iso(new Date(t)), st.gran);
+      if (!seen.has(k)) { seen.add(k); out.push(k); }
+    }
+    return out;
+  }
+  const rowsInRange = (rows) => (rows || []).filter((r) => r.date >= st.start && r.date <= endDate());
+  function color(g) {
+    if (g === 'gen') return 'var(--cds-chart-muted)';
+    const c = dash.colors || [];
+    return c.length ? c[GROUPS.indexOf(g) % c.length] : 'currentColor';
+  }
+  function label(g) {
+    const el = document.querySelector('.kw-chip[data-g="' + g + '"] .kw-chip-label');
+    return el ? el.textContent : g;
+  }
+  function totals(rows) {
+    const t = {}; GROUPS.forEach((g) => { t[g] = 0; });
+    rowsInRange(rows).forEach((r) => { t[r.group] = (t[r.group] || 0) + (+r.pv || 0); });
+    return t;
+  }
+  function redraw() { ['lead', 'leadpv', 'brandpv', 'period', 'tot', 'share', 'chart', 'rows', 'events', 'addpreview'].forEach((n) => dash.draw(n)); }
+  const fmt = d3.format(',');
+  window.KW = { GROUPS, DAY, st, iso, parse, endDate, periodKey, periods, rowsInRange, color, label, totals, redraw, fmt };
+})();
+</script>
+
+<script>
+dash.calc('daily', {
+  title: '일별 검색어 유입 (수집 파일 + 직접 입력)',
+  description: '수집 파일의 행에, 직접 붙여넣은 날짜의 검색어를 같은 규칙으로 분류해 합친 값이에요. 같은 날짜가 둘 다 있으면 직접 입력이 우선이에요.',
+  inputs: ['kw', 'manual', 'dict'],
+  fn: (fileRows, savedDays, dict) => {
+    const ko = new Map((dict || []).map((d) => [d.ja, d.ko]));
+    const BR = /セロラ|celora|セルロバイ|ｾﾛﾗ/i;
+    const R = [['penta', /ペンタ|penta/i], ['bubble', /バブル|bubble|サーモン/i], ['pore', /タイトニング/], ['4gf', /4gf|ダーマセラム/i], ['ecmS', /(ecm|リトゥ).*(セラム|serum)/i], ['ecmC', /ecm|リトゥ|retugel/i]];
+    const cls = (k) => {
+      for (const [g, re] of R) if (re.test(k)) return g;
+      const b = BR.test(k);
+      if (/オイルトゥフォーム/.test(k) || (b && /クレンジング|cleansing|メイク落とし|洗顔/i.test(k))) return 'clean';
+      if (b) { if (/美顔器/.test(k)) return 'penta'; if (/ポア|毛穴|pore/i.test(k)) return 'pore'; if (/スキンブースター/.test(k)) return 'ecmC'; if (/ダーマ/.test(k)) return '4gf'; return 'brand'; }
+      return 'gen';
+    };
+    const parseLine = (line) => {
+      const s = String(line).replace(/\s+$/, '');
+      const i = s.lastIndexOf('\t');
+      const m = i > 0 ? [null, s.slice(0, i), s.slice(i + 1)] : s.match(/^(.*\S)\s+([\d,]+)$/);
+      if (!m) return null;
+      const pv = Number(String(m[2]).replace(/[,\s]/g, ''));
+      const kw = String(m[1]).trim();
+      return kw && Number.isFinite(pv) && pv > 0 ? [kw, pv] : null;
+    };
+    const manualDates = new Set();
+    const out = [];
+    (savedDays || []).forEach((doc) => {
+      const date = String(doc.date || doc.id || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+      manualDates.add(date);
+      let gen = 0;
+      String(doc.text || '').split(/\r?\n/).forEach((line) => {
+        const p = parseLine(line); if (!p) return;
+        const g = cls(p[0]);
+        if (g === 'gen') { gen += p[1]; return; }
+        out.push({ date, group: g, keyword: ko.get(p[0]) || p[0], original: p[0], pv: p[1] });
+      });
+      if (gen) out.push({ date, group: 'gen', keyword: '(일반 검색어 합계)', original: '', pv: gen });
+    });
+    (fileRows || []).forEach((r) => {
+      if (!manualDates.has(r.date)) out.push({ date: r.date, group: r.group, keyword: r.keyword, original: r.original || '', pv: +r.pv || 0 });
+    });
+    return out;
+  }
+});
+</script>
+
+<script>
+(function () {
+  const K = window.KW;
+  function sync() {
+    document.querySelectorAll('.kw-segbtn[data-gran]').forEach((b) => {
+      const on = b.dataset.gran === K.st.gran; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('#kw-start').forEach((i) => { i.value = K.st.start; });
+    document.querySelectorAll('#kw-end').forEach((i) => { i.value = K.endDate(); });
+    document.querySelectorAll('.kw-chip[data-g]').forEach((c) => {
+      const on = K.st.active.has(c.dataset.g); c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-g] .kw-dot, .kw-chip .kw-dot').forEach((dot) => {
+      const host = dot.closest('[data-g]'); if (host) dot.style.background = K.color(host.dataset.g);
+    });
+    document.querySelectorAll('.kw-card').forEach((c) => c.classList.toggle('is-off', !K.st.active.has(c.dataset.g)));
+  }
+  function setRangeBtn(which) {
+    document.querySelectorAll('.kw-segbtn[data-range]').forEach((b) => b.classList.toggle('is-on', b.dataset.range === which));
+  }
+  document.querySelectorAll('.kw-segbtn[data-gran]').forEach((b) => b.addEventListener('click', () => { K.st.gran = b.dataset.gran; sync(); K.redraw(); }));
+  document.querySelectorAll('.kw-segbtn[data-range]').forEach((b) => b.addEventListener('click', () => {
+    const r = b.dataset.range; K.st.end = null; K.st.rangeDays = r === 'all' ? null : Number(r);
+    K.st.start = r === 'all' ? '2026-09-01' : K.iso(new Date(+K.parse(K.st.max) - (Number(r) - 1) * K.DAY));
+    setRangeBtn(r); sync(); K.redraw();
+  }));
+  function onDate(el, which) {
+    el.addEventListener('change', () => {
+      if (!(el.value && el.validity.valid)) return;
+      K.st[which] = el.value; K.st.rangeDays = null;
+      if (which === 'end' && el.value >= K.st.max) K.st.end = null;
+      const e = K.endDate();
+      if (K.st.start > e) { K.st.end = K.st.start; K.st.start = e; }
+      setRangeBtn(null); sync(); K.redraw();
+    });
+    el.addEventListener('blur', sync);
+  }
+  document.querySelectorAll('#kw-start').forEach((el) => onDate(el, 'start'));
+  document.querySelectorAll('#kw-end').forEach((el) => onDate(el, 'end'));
+  document.querySelectorAll('#kw-evtoggle').forEach((b) => b.addEventListener('click', () => {
+    K.st.events = !K.st.events; b.classList.toggle('is-on', K.st.events); b.setAttribute('aria-pressed', K.st.events ? 'true' : 'false'); K.redraw();
+  }));
+  document.querySelectorAll('.kw-chip[data-g]').forEach((c) => c.addEventListener('click', () => {
+    const g = c.dataset.g; if (K.st.active.has(g)) K.st.active.delete(g); else K.st.active.add(g);
+    sync(); K.redraw();
+  }));
+  dash.onData(() => {
+    const d = dash.data('daily');
+    if (d.status === 'ok' && d.data.length) {
+      const mx = d3.max(d.data, (r) => r.date);
+      if (mx && mx !== K.st.max) { K.st.max = mx; }
+      if (K.st.rangeDays) K.st.start = K.iso(new Date(+K.parse(K.st.max) - (K.st.rangeDays - 1) * K.DAY));
+      document.querySelectorAll('#kw-add-date').forEach((i) => {
+        if (!i.value && document.activeElement !== i) i.value = K.iso(new Date(+K.parse(K.st.max) + K.DAY));
+      });
+    }
+    if (!document.activeElement || document.activeElement.id !== 'kw-end') sync();
+  });
+  const msgs = ['kw-add-ok', 'kw-add-nodate', 'kw-add-empty', 'kw-add-fail'];
+  function say(id) { msgs.forEach((m) => document.querySelectorAll('#' + m).forEach((p) => { p.hidden = m !== id; })); }
+  window.KW.parseText = (t) => String(t || '').split(/\r?\n/).map((line) => {
+    const s = line.replace(/\s+$/, ''); const i = s.lastIndexOf('\t');
+    const m = i > 0 ? [null, s.slice(0, i), s.slice(i + 1)] : s.match(/^(.*\S)\s+([\d,]+)$/);
+    if (!m) return null; const pv = Number(String(m[2]).replace(/[,\s]/g, '')); const kw = String(m[1]).trim();
+    return kw && Number.isFinite(pv) && pv > 0 ? [kw, pv] : null;
+  }).filter(Boolean);
+  document.querySelectorAll('#kw-add-text, #kw-add-date').forEach((el) => el.addEventListener('input', () => { say(null); dash.draw('addpreview'); }));
+  document.querySelectorAll('#kw-add-save').forEach((btn) => btn.addEventListener('click', async () => {
+    const dEl = document.querySelector('#kw-add-date'), tEl = document.querySelector('#kw-add-text');
+    if (!dEl || !tEl) return;
+    const date = dEl.value;
+    if (!(date && dEl.validity.valid)) return say('kw-add-nodate');
+    const text = tEl.value;
+    if (!K.parseText(text).length) return say('kw-add-empty');
+    btn.disabled = true;
+    try {
+      const db = await claude.use('db');
+      await db.doc('data/kw/days/' + date).set({ date, text, savedAt: new Date().toISOString() });
+      tEl.value = ''; dEl.value = '';
+      say('kw-add-ok');
+    } catch (e) { say('kw-add-fail'); }
+    btn.disabled = false;
+    dash.draw('addpreview');
+  }));
+  sync();
+})();
+</script>
+
+<script>
+(function () {
+  const K = window.KW;
+  const PRODUCT = K.GROUPS.filter((g) => g !== 'gen');
+  function state(el) {
+    const res = dash.data('daily');
+    if (res.status !== 'loading') el.classList.remove('dash-skeleton');
+    return res;
+  }
+  function text(el, s) { el.textContent = s; }
+
+  dash.draw('period', (el) => {
+    const n = Math.round((+K.parse(K.endDate()) - +K.parse(K.st.start)) / K.DAY) + 1;
+    const unit = { day: '일간', week: '주간', month: '월간' }[K.st.gran];
+    text(el, K.st.start.replace(/-/g, '.') + ' ~ ' + K.endDate().replace(/-/g, '.') + ' (' + n + '일) · ' + unit + ' 보기');
+  });
+
+  dash.draw('lead', (el) => {
+    const res = state(el); if (res.status !== 'ok') return text(el, '—');
+    const t = K.totals(res.data); const g = PRODUCT.slice().sort((a, b) => t[b] - t[a])[0];
+    text(el, t[g] ? K.label(g) : '—');
+  });
+  dash.draw('leadpv', (el) => {
+    const res = state(el); if (res.status !== 'ok') return text(el, '—');
+    const t = K.totals(res.data); const g = PRODUCT.slice().sort((a, b) => t[b] - t[a])[0];
+    text(el, K.fmt(t[g] || 0));
+  });
+  dash.draw('brandpv', (el) => {
+    const res = state(el); if (res.status !== 'ok') return text(el, '—');
+    text(el, K.fmt(K.totals(res.data).brand || 0));
+  });
+  dash.draw('tot', (el) => {
+    const res = state(el);
+    if (res.status === 'error') return text(el, '불러오지 못함');
+    if (res.status !== 'ok') return text(el, '—');
+    text(el, K.fmt(K.totals(res.data)[el.dataset.g] || 0));
+  });
+  dash.draw('share', (el) => {
+    const res = dash.data('daily'); if (res.status !== 'ok') return text(el, '—');
+    const t = K.totals(res.data); const base = PRODUCT.reduce((a, g) => a + t[g], 0);
+    text(el, base ? d3.format('.1%')((t[el.dataset.g] || 0) / base) : '—');
+  });
+
+  function periodLabel(p) {
+    const d = K.parse(p);
+    if (K.st.gran === 'day') return d3.utcFormat('%Y.%m.%d')(d);
+    if (K.st.gran === 'week') return d3.utcFormat('%-m/%-d')(d) + ' 시작 주';
+    return d3.utcFormat('%Y년 %-m월')(d);
+  }
+  function tickLabel(p) {
+    const d = K.parse(p);
+    return K.st.gran === 'month' ? d3.utcFormat('%-m월')(d) : d3.utcFormat('%-m/%-d')(d);
+  }
+
+  dash.draw('chart', (el) => {
+    const res = dash.data('daily');
+    el.replaceChildren();
+    if (res.status === 'loading') { el.classList.add('dash-skeleton'); return; }
+    el.classList.remove('dash-skeleton');
+    const msg = (s) => { const p = document.createElement('p'); p.className = 'kw-empty'; p.textContent = s; el.append(p); };
+    if (res.status === 'error') return msg('데이터를 불러오지 못했어요.');
+    if (res.status !== 'ok') return msg('—');
+    const groups = K.GROUPS.filter((g) => K.st.active.has(g));
+    if (!groups.length) return msg('그래프에 표시할 그룹을 하나 이상 켜 주세요.');
+
+    const ps = K.periods();
+    const pIdx = new Map(ps.map((p, i) => [p, i]));
+    const series = groups.map((g) => ({ g, v: new Array(ps.length).fill(0) }));
+    const sIdx = new Map(series.map((s, i) => [s.g, i]));
+    K.rowsInRange(res.data).forEach((r) => {
+      const si = sIdx.get(r.group); if (si === undefined) return;
+      const pi = pIdx.get(K.periodKey(r.date, K.st.gran)); if (pi === undefined) return;
+      series[si].v[pi] += (+r.pv || 0);
+    });
+
+    const W = Math.max(280, el.clientWidth || 600), H = 320, mt = 36, mb = 26, mr = 14;
+    const ymax = d3.max(series, (s) => d3.max(s.v)) || 1;
+    const y = d3.scaleLinear().domain([0, ymax]).nice().range([H - mb, mt]);
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H)
+      .attr('role', 'img').attr('aria-label', '선택한 기간의 검색어 그룹별 유입 수 추이를 나타낸 선 그래프');
+    const yt = y.ticks(5);
+    const ax = svg.append('g').attr('class', 'kw-axis');
+    let maxw = 0;
+    yt.forEach((t) => { const n = ax.append('text').text(K.fmt(t)); maxw = Math.max(maxw, n.node().getComputedTextLength()); });
+    ax.selectAll('text').remove();
+    const ml = Math.ceil(maxw) + 10;
+    const x = d3.scalePoint().domain(d3.range(ps.length)).range([ml, W - mr]).padding(ps.length === 1 ? 0.5 : 0);
+
+    svg.append('g').selectAll('line').data(yt).join('line')
+      .attr('x1', ml).attr('x2', W - mr).attr('y1', (d) => y(d)).attr('y2', (d) => y(d))
+      .style('stroke', (d) => d === 0 ? 'var(--cds-chart-axis)' : 'var(--cds-chart-grid)');
+    const evRes = dash.data('events');
+    const evs = (K.st.events && evRes.status === 'ok' ? evRes.data : []).map((e) => {
+      const E = K.endDate(); const s = e.start > K.st.start ? e.start : K.st.start, en = e.end < E ? e.end : E;
+      if (s > en) return null;
+      const i0 = pIdx.get(K.periodKey(s, K.st.gran)), i1 = pIdx.get(K.periodKey(en, K.st.gran));
+      return i0 === undefined || i1 === undefined ? null : { e, i0, i1 };
+    }).filter(Boolean);
+    const half = ps.length > 1 ? (x(1) - x(0)) / 2 : 20;
+    const bandG = svg.insert('g', ':first-child');
+    evs.forEach(({ e, i0, i1 }) => {
+      const x0 = Math.max(ml, x(i0) - half), x1 = Math.min(W - mr, x(i1) + half);
+      const sub = e.kind === 'sub';
+      bandG.append('rect').attr('class', 'kw-band').attr('x', x0).attr('width', Math.max(2, x1 - x0))
+        .attr('y', sub ? mt : mt - 4).attr('height', H - mb - (sub ? mt : mt - 4)).style('opacity', sub ? 0.22 : 0.14);
+      const t = bandG.append('text').attr('class', 'kw-band-label').attr('x', x0 + 3).attr('y', sub ? mt + 12 : 12).text(e.name);
+      const tw = t.node().getComputedTextLength();
+      if (x0 + 3 + tw > W) t.attr('x', Math.max(0, W - tw - 2));
+    });
+    ax.selectAll('text.y').data(yt).join('text').attr('class', 'y')
+      .attr('x', ml - 8).attr('y', (d) => y(d)).attr('dy', '0.32em').attr('text-anchor', 'end').text((d) => K.fmt(d));
+
+    const plotW = W - ml - mr;
+    const maxTicks = Math.max(2, Math.floor(plotW / 64));
+    const step = Math.max(1, Math.ceil(ps.length / maxTicks));
+    const tickIdx = d3.range(ps.length).filter((i) => i % step === 0);
+    ax.selectAll('text.x').data(tickIdx).join('text').attr('class', 'x')
+      .attr('x', (i) => x(i)).attr('y', H - 6)
+      .attr('text-anchor', (i) => (i === 0 && ps.length > 1 ? 'start' : 'middle'))
+      .text((i) => tickLabel(ps[i]));
+
+    const line = d3.line().x((d, i) => x(i)).y((d) => y(d));
+    svg.append('g').selectAll('path').data(series).join('path')
+      .attr('d', (s) => line(s.v)).attr('fill', 'none').attr('stroke-width', 2)
+      .attr('stroke-linejoin', 'round').attr('stroke-linecap', 'round')
+      .style('stroke', (s) => K.color(s.g));
+    if (ps.length <= 31) {
+      series.forEach((s) => {
+        svg.append('g').selectAll('circle').data(s.v).join('circle')
+          .attr('cx', (d, i) => x(i)).attr('cy', (d) => y(d)).attr('r', 2.5).style('fill', K.color(s.g));
+      });
+    }
+
+    const rule = svg.append('line').attr('y1', mt).attr('y2', H - mb).style('stroke', 'var(--cds-chart-reference)').style('opacity', 0);
+    const tip = document.createElement('div'); tip.className = 'kw-tip'; tip.hidden = true; el.append(tip);
+    function show(i) {
+      rule.attr('x1', x(i)).attr('x2', x(i)).style('opacity', 1);
+      tip.replaceChildren();
+      const h = document.createElement('div'); h.className = 'kw-tip-head'; h.textContent = periodLabel(ps[i]); tip.append(h);
+      series.slice().sort((a, b) => b.v[i] - a.v[i]).forEach((s) => {
+        const row = document.createElement('div'); row.className = 'kw-tip-row';
+        const l = document.createElement('span'); l.style.display = 'inline-flex'; l.style.alignItems = 'center'; l.style.gap = '6px';
+        const dot = document.createElement('span'); dot.className = 'kw-dot'; dot.style.background = K.color(s.g);
+        const name = document.createElement('span'); name.textContent = K.label(s.g);
+        l.append(dot, name);
+        const v = document.createElement('span'); v.textContent = K.fmt(s.v[i]);
+        row.append(l, v); tip.append(row);
+      });
+      evs.filter((v) => i >= v.i0 && i <= v.i1).forEach((v) => {
+        const d = document.createElement('div'); d.className = 'kw-tip-ev'; d.textContent = v.e.name + ' 기간'; tip.append(d);
+      });
+      tip.hidden = false;
+      const tw = tip.offsetWidth; let left = x(i) + 12; if (left + tw > W) left = x(i) - tw - 12; if (left < 0) left = 0;
+      tip.style.left = left + 'px'; tip.style.top = '8px';
+    }
+    function hide() { rule.style('opacity', 0); tip.hidden = true; }
+    svg.append('rect').attr('x', ml).attr('y', mt).attr('width', plotW).attr('height', H - mt - mb)
+      .attr('fill', 'transparent').style('cursor', 'crosshair')
+      .on('pointermove', (ev) => {
+        const [mx] = d3.pointer(ev);
+        let best = 0, bd = Infinity;
+        for (let i = 0; i < ps.length; i++) { const dd = Math.abs(x(i) - mx); if (dd < bd) { bd = dd; best = i; } }
+        show(best);
+      })
+      .on('pointerleave', hide);
+  });
+
+  dash.draw('rows', (tb) => {
+    const res = dash.data('daily');
+    tb.replaceChildren();
+    const one = (s) => { const tr = document.createElement('tr'); const td = document.createElement('td'); td.colSpan = 4; td.className = 'kw-empty'; td.textContent = s; tr.append(td); tb.append(tr); };
+    if (res.status === 'loading') return one('불러오는 중…');
+    if (res.status === 'error') return one('데이터를 불러오지 못했어요.');
+    if (res.status !== 'ok') return one('—');
+    const agg = new Map(); const gt = {}; const orig = new Map();
+    K.rowsInRange(res.data).forEach((r) => {
+      if (!K.st.active.has(r.group)) return;
+      const k = r.group + '\u0001' + r.keyword;
+      agg.set(k, (agg.get(k) || 0) + (+r.pv || 0)); if (r.original) orig.set(k, r.original);
+      gt[r.group] = (gt[r.group] || 0) + (+r.pv || 0);
+    });
+    const list = [...agg.entries()].map(([k, v]) => { const [g, kw] = k.split('\u0001'); return { g, kw, v, orig: orig.get(k) }; })
+      .filter((d) => d.v > 0).sort((a, b) => b.v - a.v);
+    if (!list.length) return one('선택한 기간·그룹에 유입이 없어요.');
+    list.forEach((d) => {
+      const tr = document.createElement('tr');
+      const tg = document.createElement('td'); tg.className = 'kw-g';
+      const dot = document.createElement('span'); dot.className = 'kw-dot'; dot.style.background = K.color(d.g); dot.style.marginRight = '6px';
+      tg.append(dot, document.createTextNode(K.label(d.g)));
+      const tk = document.createElement('td'); tk.textContent = d.kw;
+      if (d.orig && d.orig !== d.kw) { const o = document.createElement('span'); o.className = 'kw-orig'; o.textContent = d.orig; tk.append(o); }
+      const tv = document.createElement('td'); tv.className = 'num'; tv.textContent = K.fmt(d.v);
+      const ts = document.createElement('td'); ts.className = 'num'; ts.textContent = d3.format('.1%')(d.v / gt[d.g]);
+      tr.append(tg, tk, tv, ts); tb.append(tr);
+    });
+  });
+
+  dash.draw('addpreview', (el) => {
+    const tEl = document.querySelector('#kw-add-text'), dEl = document.querySelector('#kw-add-date');
+    const rows = K.parseText(tEl ? tEl.value : '');
+    if (!rows.length) { el.textContent = '붙여넣으면 읽은 검색어 수가 여기 나와요.'; return; }
+    const sum = rows.reduce((a, r) => a + r[1], 0);
+    const d = dEl && dEl.value;
+    const saved = d && (dash.data('manual').data || []).some((r) => (r.date || r.id) === d);
+    el.textContent = '검색어 ' + K.fmt(rows.length) + '개 · 유입 합계 ' + K.fmt(sum) + '회' + (saved ? ' · 이 날짜는 이미 저장돼 있어 덮어써요' : '');
+  });
+
+  dash.draw('events', (ul) => {
+    const res = dash.data('events');
+    ul.replaceChildren();
+    if (res.status !== 'ok') return;
+    const f = (s) => d3.utcFormat('%-m/%-d')(K.parse(s));
+    res.data.forEach((e) => {
+      const li = document.createElement('li');
+      const b = document.createElement('b'); b.textContent = e.name;
+      li.append(b, document.createTextNode(' ' + f(e.start) + '~' + f(e.end) + (e.note ? ' · ' + e.note : '')));
+      ul.append(li);
+    });
+  });
+})();
+</script>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,6 @@
+[
+ {"name": "메가와리 3회", "start": "2026-08-28", "end": "2026-09-09", "kind": "megawari", "note": "20% 메가와리 (1탄 8/28~9/1, 2탄 9/2~9/5, 3탄 9/6~9/9)", "source": "https://ecnomikata.com/ecnews/ecmall/51445/"},
+ {"name": "메가포", "start": "2026-10-01", "end": "2026-10-09", "kind": "megapo", "note": "10% 쿠폰 + 포인트 환원", "source": "https://tinpanblog.com/?p=60466"},
+ {"name": "메가와리 4회", "start": "2026-11-20", "end": "2026-12-02", "kind": "megawari", "note": "20% 메가와리 (1탄 11/20~11/24, 2탄 11/25~11/28, 3탄 11/29~12/2)", "source": "https://ecnomikata.com/ecnews/52215/"},
+ {"name": "블랙프라이데이", "start": "2026-11-27", "end": "2026-11-28", "kind": "sub", "note": "메가와리×블랙프라이데이 48시간 한정", "source": "https://ecnomikata.com/ecnews/52215/"}
+]
