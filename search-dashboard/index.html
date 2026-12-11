@@ -77,6 +77,9 @@ window.dash = (function () {
   .kw-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
   .kw-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md) var(--cds-pad-lg); display: flex; flex-direction: column; gap: 4px; }
   .kw-card.is-off { opacity: 0.45; }
+  .kw-card { cursor: pointer; user-select: none; transition: opacity 0.15s, border-color 0.15s; }
+  .kw-card:hover { border-color: var(--color-fg-muted); }
+  .kw-card:focus-visible { outline: 2px solid var(--color-fg-muted); outline-offset: 2px; }
   .kw-card-label { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); display: flex; align-items: center; gap: 6px; }
   .kw-card-value { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; min-height: 1.2em; }
   .kw-card-sub { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
@@ -312,7 +315,7 @@ dash.calc('daily', {
     document.querySelectorAll('[data-g] .kw-dot, .kw-chip .kw-dot').forEach((dot) => {
       const host = dot.closest('[data-g]'); if (host) dot.style.background = K.color(host.dataset.g);
     });
-    document.querySelectorAll('.kw-card').forEach((c) => c.classList.toggle('is-off', !K.st.active.has(c.dataset.g)));
+    document.querySelectorAll('.kw-card').forEach((c) => { const on = K.st.active.has(c.dataset.g); c.classList.toggle('is-off', !on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   }
   function setRangeBtn(which) {
     document.querySelectorAll('.kw-segbtn[data-range]').forEach((b) => b.classList.toggle('is-on', b.dataset.range === which));
@@ -339,10 +342,13 @@ dash.calc('daily', {
   document.querySelectorAll('#kw-evtoggle').forEach((b) => b.addEventListener('click', () => {
     K.st.events = !K.st.events; b.classList.toggle('is-on', K.st.events); b.setAttribute('aria-pressed', K.st.events ? 'true' : 'false'); K.redraw();
   }));
-  document.querySelectorAll('.kw-chip[data-g]').forEach((c) => c.addEventListener('click', () => {
-    const g = c.dataset.g; if (K.st.active.has(g)) K.st.active.delete(g); else K.st.active.add(g);
-    sync(); K.redraw();
-  }));
+  const toggleGroup = (g) => { if (K.st.active.has(g)) K.st.active.delete(g); else K.st.active.add(g); sync(); K.redraw(); };
+  document.querySelectorAll('.kw-chip[data-g]').forEach((c) => c.addEventListener('click', () => toggleGroup(c.dataset.g)));
+  document.querySelectorAll('.kw-card[data-g]').forEach((c) => {
+    c.tabIndex = 0;
+    c.addEventListener('click', () => toggleGroup(c.dataset.g));
+    c.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup(c.dataset.g); } });
+  });
   dash.onData(() => {
     const d = dash.data('daily');
     if (d.status === 'ok' && d.data.length) {
